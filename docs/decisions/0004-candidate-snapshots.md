@@ -47,7 +47,8 @@ holds an exclusive `flock` on `owner.lock` in the snapshot directory, which
 the kernel releases when the process ends. Each new snapshot first removes
 the user's `quality-snapshot-*` directories beside it whose lock is free,
 and those without a lock file, left by an older core, once they are a day
-old.
+old. On a filesystem that refuses `flock`, the snapshot runs without the
+lock file and falls under the same one-day rule.
 
 Paths with spaces, newlines, or non-UTF-8 bytes are handled as bytes from the
 `-z` output.

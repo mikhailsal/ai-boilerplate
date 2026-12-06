@@ -6,6 +6,7 @@ filter runs and nothing from the work tree or the index file is read.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
 import shutil
@@ -28,8 +29,11 @@ CANDIDATE_DIRECTORY = "candidate"
 # The owning process holds an exclusive lock on this file; the kernel drops it when the
 # process ends, however it ends, so a lockable snapshot has no owner left.
 OWNER_LOCK = "owner.lock"
-# A snapshot without the lock file is from an older core; after a day it is abandoned.
+# A snapshot without the lock file is from an older core, or on a filesystem that refuses
+# `flock`; after a day it is abandoned.
 UNLOCKED_GRACE_SECONDS = 24 * 60 * 60
+# How `flock` fails on such a filesystem (NFS without a lock daemon, some FUSE mounts).
+UNLOCKABLE = frozenset({errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOSYS})
 # Files that tools discover in parent directories and that must not exist above a snapshot.
 ISOLATION_MARKERS = (
     ".git",
@@ -122,7 +126,7 @@ def _populate(repo: Repository, root: Path, entries: tuple[TreeEntry, ...]) -> N
     _check_links(root, links)
 
 
-def _lock_owner(top: Path) -> int:
+def _lock_owner(top: Path) -> int | None:
     # Lock under another name first: a sweep must never find the lock file free while
     # its owner is still starting.
     pending = top / f"{OWNER_LOCK}.pending"
@@ -131,6 +135,12 @@ def _lock_owner(top: Path) -> int:
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX)
         pending.rename(top / OWNER_LOCK)
+    except OSError as error:
+        os.close(descriptor)
+        if error.errno not in UNLOCKABLE:
+            raise
+        pending.unlink()
+        return None
     except BaseException:
         os.close(descriptor)
         raise

@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -138,15 +139,32 @@ def test_the_lock_file_appears_only_once_it_is_held(
     assert visible_while_locking == [False]
 
 
-def test_a_snapshot_that_cannot_lock_is_removed(
+def refusing(code: int) -> Callable[[int, int], None]:
+    def refuse(_descriptor: int, _operation: int) -> None:
+        raise OSError(code, os.strerror(code))
+
+    return refuse
+
+
+@pytest.mark.parametrize("code", [errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOSYS])
+def test_a_filesystem_without_flock_runs_without_a_lock(
+    repo: GitRepo, base: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    git = committed(repo).repository()
+    monkeypatch.setattr(fcntl, "flock", refusing(code))
+    with materialize(git, "HEAD", base=base) as snapshot:
+        assert (snapshot.root / "a.txt").read_text() == "a"
+        assert sorted(path.name for path in snapshot.root.parent.iterdir()) == ["candidate", "work"]
+        assert sweep_abandoned(base) == ()
+    assert list(base.iterdir()) == []
+
+
+def test_a_snapshot_that_cannot_lock_for_another_reason_is_removed(
     repo: GitRepo, base: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def refuse(_descriptor: int, _operation: int) -> None:
-        raise OSError(errno.ENOLCK, "no locks available")
-
     git = committed(repo).repository()
-    monkeypatch.setattr(fcntl, "flock", refuse)
-    with pytest.raises(OSError, match="no locks available"), materialize(git, "HEAD", base=base):
+    monkeypatch.setattr(fcntl, "flock", refusing(errno.EIO))
+    with pytest.raises(OSError, match=os.strerror(errno.EIO)), materialize(git, "HEAD", base=base):
         pass
     assert list(base.iterdir()) == []
 
