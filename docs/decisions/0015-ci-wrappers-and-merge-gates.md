@@ -79,6 +79,11 @@ active environments because the maintainer acceptance suite exercises other
 profiles, including the browser profile. The browser job provisions only its
 lane. The audit and aggregate need the core and standalone tools.
 
+The template's PHP export smoke test runs the exported main gate step on a
+separate GitHub runner. It adds a PHP fixture to the export and checks that
+the gate installs PHP and Xdebug, runs PHPUnit, and publishes line and branch
+coverage for the tested merge. The smoke workflow itself stays in the template.
+
 When the first push to the default branch has no previous tip, its range
 starts at the empty tree. The shipped helpers all count as added, which
 activates their profiles for that push.
